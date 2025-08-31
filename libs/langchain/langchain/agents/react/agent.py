@@ -23,16 +23,28 @@ def create_react_agent(
     *,
     stop_sequence: Union[bool, list[str]] = True,
 ) -> Runnable:
-    """Create an agent that uses ReAct prompting.
+    """
+    创建ReAct Agent - 现代化的LCEL实现方式
 
-    Based on paper "ReAct: Synergizing Reasoning and Acting in Language Models"
+    🆕 这是现代ReAct Agent的推荐实现方式，基于LCEL (LangChain Expression Language)
+
+    与传统Agent类的区别:
+    📊 传统方式: Agent.plan() → LLMChain.predict() → OutputParser.parse()
+    🔄 现代方式: Runnable链式调用 → prompt | llm | output_parser
+
+    优势:
+    ✅ 更好的组合性和可扩展性
+    ✅ 支持流式处理和异步操作
+    ✅ 与LCEL生态完全兼容
+    ✅ 更简洁的代码结构
+
+    基于论文: "ReAct: Synergizing Reasoning and Acting in Language Models"
     (https://arxiv.org/abs/2210.03629)
 
     .. warning::
-       This implementation is based on the foundational ReAct paper but is older and not well-suited for production applications.
-       For a more robust and feature-rich implementation, we recommend using the `create_react_agent` function from the LangGraph library.
-       See the [reference doc](https://langchain-ai.github.io/langgraph/reference/prebuilt/#langgraph.prebuilt.chat_agent_executor.create_react_agent)
-       for more information.
+       虽然这个实现基于ReAct论文，但在生产环境中建议使用LangGraph版本。
+       LangGraph提供更强大和功能丰富的实现。
+       参考: https://langchain-ai.github.io/langgraph/reference/prebuilt/#langgraph.prebuilt.chat_agent_executor.create_react_agent
 
     Args:
         llm: LLM to use as the agent.
@@ -135,11 +147,29 @@ def create_react_agent(
     else:
         llm_with_stop = llm
     output_parser = output_parser or ReActSingleInputOutputParser()
+
+    # 🔄 构建LCEL链式处理流程 - 这就是现代ReAct Agent的"plan"实现
     return (
+        # 📝 第1步: 预处理输入数据
         RunnablePassthrough.assign(
+            # 将intermediate_steps转换为agent_scratchpad格式
+            # 这相当于传统Agent中的_construct_scratchpad方法
             agent_scratchpad=lambda x: format_log_to_str(x["intermediate_steps"]),
         )
+        # 📋 第2步: 应用prompt模板
+        # 将工具描述、历史记录、用户输入组合成完整的prompt
         | prompt
+        # 🧠 第3步: LLM推理
+        # 生成ReAct格式的响应 ("Thought: ... Action: ... Action Input: ...")
         | llm_with_stop
+        # 📝 第4步: 输出解析
+        # 将LLM文本输出解析为AgentAction或AgentFinish对象
         | output_parser
     )
+
+    # 💡 这个链式结构等价于传统Agent的plan方法:
+    # 1. prep_inputs → RunnablePassthrough.assign
+    # 2. llm_chain.predict → prompt | llm
+    # 3. output_parser.parse → output_parser
+    #
+    # 但提供了更好的可组合性和流式处理支持！

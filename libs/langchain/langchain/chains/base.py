@@ -80,11 +80,29 @@ class Chain(RunnableSerializable[dict[str, Any], dict[str, Any]], ABC):
     There are many different types of memory - please see memory docs
     for the full catalog."""
     callbacks: Callbacks = Field(default=None, exclude=True)
-    """Optional list of callback handlers (or callback manager). Defaults to None.
-    Callback handlers are called throughout the lifecycle of a call to a chain,
-    starting with on_chain_start, ending with on_chain_end or on_chain_error.
-    Each custom chain can optionally call additional callback methods, see Callback docs
-    for full details."""
+    """
+    回调处理器列表 - LangChain的监控和扩展机制
+
+    callback_manager的核心作用:
+    1. 📊 监控执行流程: 跟踪Chain的完整执行生命周期
+    2. 📝 日志记录: 记录输入、输出、错误等关键信息
+    3. 🔧 扩展功能: 在不修改核心逻辑的情况下添加新功能
+    4. 🐛 调试支持: 提供详细的执行轨迹用于问题排查
+    5. 📈 性能监控: 统计执行时间、token使用量等指标
+
+    生命周期事件:
+    - on_chain_start: Chain开始执行时触发
+    - on_chain_end: Chain成功完成时触发
+    - on_chain_error: Chain执行出错时触发
+    - on_llm_start/end: LLM调用的开始和结束
+    - on_tool_start/end: 工具调用的开始和结束
+
+    常见用途:
+    - 集成外部监控系统 (如Weights & Biases, LangSmith)
+    - 实现自定义日志格式
+    - 统计API调用成本
+    - 实现实时进度显示
+    """
     verbose: bool = Field(default_factory=_get_verbosity)
     """Whether or not run in verbose mode. In verbose mode, some intermediate logs
     will be printed to the console. Defaults to the global `verbose` value,
@@ -134,51 +152,89 @@ class Chain(RunnableSerializable[dict[str, Any], dict[str, Any]], ABC):
         config: Optional[RunnableConfig] = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        config = ensure_config(config)
-        callbacks = config.get("callbacks")
-        tags = config.get("tags")
-        metadata = config.get("metadata")
-        run_name = config.get("run_name") or self.get_name()
-        run_id = config.get("run_id")
-        include_run_info = kwargs.get("include_run_info", False)
-        return_only_outputs = kwargs.get("return_only_outputs", False)
+        """
+        invoke函数 - LangChain中Chain执行的统一入口
 
+        这是LangChain LCEL (LangChain Expression Language) 的核心方法，
+        提供了统一的、可组合的执行接口。所有的Chain、LLM、工具等
+        都实现了这个接口，使得它们可以无缝组合。
+
+        invoke的核心功能:
+        1. 🔧 统一接口: 为所有可运行组件提供一致的调用方式
+        2. 📊 生命周期管理: 自动处理回调、监控、错误处理
+        3. 🏷️ 元数据支持: 支持标签、元数据等信息传递
+        4. 🔄 可组合性: 支持链式调用和复杂工作流构建
+        5. ⚡ 性能优化: 内置错误处理和资源管理
+
+        Args:
+            input: 输入数据字典
+            config: 运行时配置 (回调、标签、元数据等)
+            **kwargs: 额外参数
+
+        Returns:
+            dict[str, Any]: 执行结果字典
+        """
+        # 🔧 配置初始化: 确保配置对象有效并提取关键参数
+        config = ensure_config(config)
+        callbacks = config.get("callbacks")        # 获取回调处理器
+        tags = config.get("tags")                  # 获取标签信息
+        metadata = config.get("metadata")          # 获取元数据
+        run_name = config.get("run_name") or self.get_name()  # 运行名称
+        run_id = config.get("run_id")              # 运行ID (用于追踪)
+        include_run_info = kwargs.get("include_run_info", False)  # 是否包含运行信息
+        return_only_outputs = kwargs.get("return_only_outputs", False)  # 是否只返回输出
+
+        # 🔄 输入预处理: 标准化输入格式，添加内存等
         inputs = self.prep_inputs(input)
+
+        # 📊 回调管理器配置: 合并各种来源的回调和配置
         callback_manager = CallbackManager.configure(
-            callbacks,
-            self.callbacks,
-            self.verbose,
-            tags,
-            self.tags,
-            metadata,
-            self.metadata,
+            callbacks,      # 配置中的回调
+            self.callbacks, # Chain实例的回调
+            self.verbose,   # 详细模式
+            tags,          # 配置中的标签
+            self.tags,     # Chain实例的标签
+            metadata,      # 配置中的元数据
+            self.metadata, # Chain实例的元数据
         )
+
+        # 🔍 兼容性检查: 检查_call方法是否支持run_manager参数
         new_arg_supported = inspect.signature(self._call).parameters.get("run_manager")
 
+        # 🚀 执行开始: 触发chain_start事件，创建运行管理器
         run_manager = callback_manager.on_chain_start(
-            None,
-            inputs,
-            run_id,
-            name=run_name,
+            None,      # 序列化的链信息 (这里为None)
+            inputs,    # 输入数据
+            run_id,    # 运行ID
+            name=run_name,  # 运行名称
         )
+
         try:
+            # ✅ 输入验证: 确保输入符合Chain的要求
             self._validate_inputs(inputs)
+
+            # 🎯 核心执行: 调用Chain的具体实现逻辑
             outputs = (
-                self._call(inputs, run_manager=run_manager)
+                self._call(inputs, run_manager=run_manager)  # 新版本: 传递run_manager
                 if new_arg_supported
-                else self._call(inputs)
+                else self._call(inputs)  # 旧版本: 只传递inputs
             )
 
+            # 🔄 输出后处理: 标准化输出格式，保存到内存等
             final_outputs: dict[str, Any] = self.prep_outputs(
                 inputs,
                 outputs,
                 return_only_outputs,
             )
         except BaseException as e:
+            # ❌ 错误处理: 触发error事件并重新抛出异常
             run_manager.on_chain_error(e)
             raise
+
+        # ✅ 执行完成: 触发chain_end事件
         run_manager.on_chain_end(outputs)
 
+        # 📊 运行信息: 如果需要，添加运行元信息到输出中
         if include_run_info:
             final_outputs[RUN_KEY] = RunInfo(run_id=run_manager.run_id)
         return final_outputs

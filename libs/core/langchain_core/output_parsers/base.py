@@ -193,6 +193,24 @@ class BaseOutputParser(
         config: Optional[RunnableConfig] = None,
         **kwargs: Any,
     ) -> T:
+        """
+        🔥 LCEL链式调用的入口 - 解答了如何决定调用哪个方法的问题！
+
+        💡 调用流程解析:
+        1. 用户在LCEL链中使用 | output_parser
+        2. Runnable框架自动调用 output_parser.invoke()
+        3. invoke() 内部调用 self.parse_result()
+        4. parse_result() 内部调用 self.parse()
+        5. 最终执行具体parser的parse()方法 (如ReActSingleInputOutputParser.parse)
+
+        🎯 为什么调用parse而不是其他方法？
+        - invoke() 是Runnable接口的标准方法
+        - parse_result() 是BaseOutputParser定义的通用解析入口
+        - parse() 是各个具体parser必须实现的核心解析逻辑
+
+        📊 数据转换过程:
+        LLM输出文本 → Generation对象 → parse_result() → parse() → 结构化对象
+        """
         if isinstance(input, BaseMessage):
             return self._call_with_config(
                 lambda inner_input: self.parse_result(
@@ -234,10 +252,26 @@ class BaseOutputParser(
 
     @override
     def parse_result(self, result: list[Generation], *, partial: bool = False) -> T:
-        """Parse a list of candidate model Generations into a specific format.
+        """
+        🔄 Generation到结构化对象的桥梁 - 调用具体parse方法的关键步骤
 
-        The return value is parsed from only the first Generation in the result, which
-            is assumed to be the highest-likelihood Generation.
+        💡 这个方法解决了"为什么最终调用parse方法"的问题：
+
+        📊 数据流:
+        1. LLM返回Generation对象列表 (包含文本和元数据)
+        2. parse_result()提取第一个Generation的文本内容
+        3. 调用具体parser的parse()方法解析文本
+        4. 返回结构化的AgentAction或AgentFinish
+
+        🎯 为什么选择第一个Generation？
+        - LLM通常返回多个候选结果
+        - 第一个被认为是最高概率/最佳的输出
+        - 实际使用中大多数情况只有一个Generation
+
+        🔧 parse()方法的多态性:
+        - ReActSingleInputOutputParser.parse() → 解析ReAct格式
+        - JsonOutputParser.parse() → 解析JSON格式
+        - PydanticOutputParser.parse() → 解析为Pydantic对象
 
         Args:
             result: A list of Generations to be parsed. The Generations are assumed
@@ -248,7 +282,16 @@ class BaseOutputParser(
         Returns:
             Structured output.
         """
+        # 🔥 关键调用: 提取文本内容并传给具体的parse方法
         return self.parse(result[0].text)
+        """
+        💡 这一行代码实现了多态调用:
+        - 如果是ReActSingleInputOutputParser: 调用其parse()解析ReAct格式
+        - 如果是JsonOutputParser: 调用其parse()解析JSON
+        - 运行时根据实际的parser类型决定调用哪个parse()方法
+
+        这就是面向对象编程中的方法重写(Override)机制！
+        """
 
     @abstractmethod
     def parse(self, text: str) -> T:

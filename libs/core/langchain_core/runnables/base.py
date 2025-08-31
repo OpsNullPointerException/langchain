@@ -573,7 +573,28 @@ class Runnable(ABC, Generic[Input, Output]):
             Mapping[str, Union[Runnable[Any, Other], Callable[[Any], Other], Any]],
         ],
     ) -> RunnableSerializable[Input, Other]:
-        """Compose this ``Runnable`` with another object to create a ``RunnableSequence``."""  # noqa: E501
+        """
+        实现管道操作符 "|" - Python运算符重载的经典应用
+        Python运算符重载机制:
+        - __or__ 方法重载了 "|" 操作符
+        - 当写 A | B 时，Python实际调用 A.__or__(B)
+        - 类似于 __add__ 重载 "+" 操作符
+
+        例子:
+        prompt | llm | parser
+        ↓ 实际执行
+        prompt.__or__(llm).__or__(parser)
+        ↓ 返回结果
+        RunnableSequence([prompt, llm, parser])
+
+        工作原理:
+        1. self (当前Runnable) 作为序列的第一个组件
+        2. other (下一个组件) 被转换为Runnable
+        3. 返回包含两者的RunnableSequence
+
+        这样就实现了数据流式处理:
+        输入 → self.invoke() → other.invoke() → 输出
+        """
         return RunnableSequence(self, coerce_to_runnable(other))
 
     def __ror__(
@@ -586,7 +607,18 @@ class Runnable(ABC, Generic[Input, Output]):
             Mapping[str, Union[Runnable[Other, Any], Callable[[Other], Any], Any]],
         ],
     ) -> RunnableSerializable[Other, Output]:
-        """Compose this ``Runnable`` with another object to create a ``RunnableSequence``."""  # noqa: E501
+        """
+        实现右侧管道操作符 - 处理 other | self 的情况
+
+        当左侧对象不是Runnable但右侧是时使用:
+        例: lambda_func | runnable_obj
+
+        Python会尝试:
+        1. lambda_func.__or__(runnable_obj) - 失败 (lambda没有__or__)
+        2. runnable_obj.__ror__(lambda_func) - 成功！
+
+        这确保了管道操作的灵活性和兼容性。
+        """
         return RunnableSequence(coerce_to_runnable(other), self)
 
     def pipe(
